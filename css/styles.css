@@ -1267,7 +1267,48 @@ button { cursor: pointer; }
   pointer-events: none;
 }
 
+.viewer.is-detail .viewer-actions { display: none; }
+
 .viewer-alert[hidden] { display: none; }
+
+.viewer-actions {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 8px;
+  pointer-events: auto;
+  z-index: 6;
+}
+
+.viewer-pin,
+.viewer-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+}
+
+.viewer-pin {
+  background: var(--accent);
+  color: #1a120c;
+}
+
+.viewer-pin[hidden] { display: none; }
+
+.viewer-close {
+  background: rgba(16, 12, 10, 0.72);
+  color: #f6efe4;
+  backdrop-filter: blur(8px);
+}
 
 .viewer-scan {
   left: 50%;

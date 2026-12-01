@@ -544,6 +544,8 @@ function carta(menu) {
         </div>` : ""}
         <div class="menu-actions"${picking ? " hidden" : ""}>
           <button class="ar-btn" type="button" data-action="start-ar"${arHidden ? " hidden" : ""}>${esc(copy.scan)}</button>
+          ${live ? `<button class="ar-btn" type="button" data-action="show-world">${esc(copy.resumeAR)}</button>` : ""}
+          ${live ? `<button class="order-btn" type="button" data-action="close-ar">${esc(copy.closeAR)}</button>` : ""}
           <button class="order-btn" type="button" data-action="view-order" data-menu="${esc(menu)}">
             <span>${esc(copy.viewOrder)}</span>
             ${cartItemCount(menu) ? `<span class="order-badge" aria-hidden="true">${cartItemCount(menu)}</span>` : ""}
@@ -643,6 +645,10 @@ function shellMarkup(menu) {
       </button>
       <p class="viewer-hint">${esc(copy.scanReady)}</p>
       <p class="viewer-alert" hidden></p>
+      <div class="viewer-actions">
+        <button class="viewer-pin" type="button" data-action="pin-dish" hidden>${esc(copy.pin)}</button>
+        <button class="viewer-close" type="button" data-action="close-ar">${esc(copy.closeAR)}</button>
+      </div>
       <div class="viewer-card" hidden>
         <div class="viewer-heading">
           <h1></h1>
@@ -839,6 +845,19 @@ function viewerEl() {
   return app.querySelector(".viewer");
 }
 
+function syncPlaceActions() {
+  const view = active;
+  const copy = view?.menu ? copyOf(view.menu) : null;
+  const pinBtn = app.querySelector(".viewer-pin");
+  const closeBtn = app.querySelector(".viewer-close");
+  const awaiting = Boolean(view?.session && view.dishPlaced && view.placed && !view.placed.userData.pin);
+  if (pinBtn) {
+    pinBtn.hidden = !awaiting;
+    if (copy) pinBtn.textContent = copy.pin;
+  }
+  if (closeBtn && copy) closeBtn.textContent = copy.closeAR;
+}
+
 function showMenuLayer() {
   const viewer = viewerEl();
   const hud = app.querySelector(".xr-hud");
@@ -872,6 +891,7 @@ function showPlacingLayer() {
     active.selectedGroup = null;
     active.suspendPlace = false;
   }
+  syncPlaceActions();
 }
 
 function showWorldLayer() {
@@ -888,8 +908,10 @@ function showWorldLayer() {
     active.suspendPlace = true;
     active.liveReady = false;
     if (active.reticle) active.reticle.visible = false;
-    setViewerHint(copyOf(active.menu).selectHint);
+    const awaiting = active.dishPlaced && active.placed && !active.placed.userData.pin;
+    setViewerHint(awaiting ? copyOf(active.menu).pinChoice : copyOf(active.menu).selectHint);
   }
+  syncPlaceActions();
 }
 
 function showDetailLayer() {
@@ -911,7 +933,6 @@ function paintShell(menu, state) {
     || viewerEl()?.classList.contains("is-detail");
 
   if (state?.pedido) {
-    if (active?.session) retireUnpinnedLive(active);
     showMenuLayer();
     menuSlot.innerHTML = pedidoView(menu);
     menuSlot.scrollTop = 0;
@@ -931,6 +952,7 @@ function paintShell(menu, state) {
     menuSlot.scrollTop = 0;
   }
   syncArButton();
+  syncPlaceActions();
   applyPickState(menu);
 }
 
@@ -1802,8 +1824,8 @@ function commitPlacedDish(view) {
   if (item) dequeueToken(item.token);
   view.queueItem = null;
   showToast(copyOf(view.menu).pinnedToast);
-  if (placeQueue.length) beginQueuePlacement();
-  else showWorldLayer();
+  showMenuLayer();
+  paintShell(view.menu, shellState());
 }
 
 function removeSelectedDish() {
@@ -1931,7 +1953,9 @@ function lockDish(view, copy, hit, referenceSpace) {
   const slot = { anchor: null, cancelled: false };
   view.anchorSlot = slot;
   view.anchor = null;
-  commitPlacedDish(view);
+  view.placing = false;
+  setViewerHint(copy.pinChoice);
+  syncPlaceActions();
   if (typeof hit.createAnchor !== "function") return;
   try {
     hit.createAnchor().then((anchor) => {
@@ -2750,6 +2774,20 @@ function onClick(event) {
     if (active?.session) retireUnpinnedLive(active);
     showMenuLayer();
     paintShell(active?.menu || route().menu, shellState());
+    return;
+  }
+  if (action?.dataset.action === "pin-dish") {
+    if (active) commitPlacedDish(active);
+    return;
+  }
+  if (action?.dataset.action === "show-world") {
+    if (!active?.session) return;
+    showWorldLayer();
+    return;
+  }
+  if (action?.dataset.action === "close-ar") {
+    if (active?.session) active.session.end().catch(() => {});
+    else showMenuLayer();
     return;
   }
   if (action?.dataset.action === "remove-dish") {
