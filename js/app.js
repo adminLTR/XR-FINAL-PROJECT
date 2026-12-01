@@ -1366,6 +1366,15 @@ function applyLockedMatrix(view, matrix) {
   view.placed.rotation.set(0, view.lockedYaw, 0);
   view.placed.scale.set(1, 1, 1);
   view.placed.updateMatrix();
+  view.placed.userData.worldLock = {
+    x: _hitPos.x,
+    y: _hitPos.y,
+    z: _hitPos.z,
+    yaw: view.lockedYaw,
+  };
+  view.placed.traverse((node) => {
+    node.frustumCulled = false;
+  });
 }
 
 function showSearchReticle(view) {
@@ -1937,21 +1946,12 @@ function lockDish(view, copy, hit, referenceSpace) {
   }
 }
 
-function stickGroup(group, anchor, frame, referenceSpace) {
-  if (!group || !anchor || !frame || !referenceSpace) return;
-  if (group.userData.loose) return;
+function stickGroup(group) {
+  const lock = group?.userData.worldLock;
+  if (!lock || group.userData.loose) return;
   if (active?.grab?.group === group || active?.twist?.group === group) return;
-  const pose = frame.getPose(anchor.anchorSpace, referenceSpace);
-  if (!pose) return;
-  _eyeWorld.fromArray(pose.transform.matrix);
-  _eyeWorld.decompose(_hitPos, _hitQuat, _hitScale);
-  _hitEuler.setFromQuaternion(_hitQuat, "YXZ");
-  if (group.position.distanceToSquared(_hitPos) > 0.0004) group.position.copy(_hitPos);
-  const yawDelta = Math.atan2(
-    Math.sin(_hitEuler.y - group.rotation.y),
-    Math.cos(_hitEuler.y - group.rotation.y)
-  );
-  if (Math.abs(yawDelta) > 0.05) group.rotation.y = _hitEuler.y;
+  group.position.set(lock.x, lock.y, lock.z);
+  group.rotation.set(0, lock.yaw, 0);
   group.scale.set(1, 1, 1);
   group.updateMatrix();
 }
