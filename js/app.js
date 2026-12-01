@@ -1036,7 +1036,22 @@ function mountShell(menu) {
 }
 
 function isHorizontalSurface(matrix) {
-  return matrix[5] > 0.75;
+  return matrix[5] > 0.6;
+}
+
+function tableHit(frame, source, referenceSpace) {
+  const hits = frame.getHitTestResults(source);
+  let chosen = null;
+  let best = 0.6;
+  for (let i = 0; i < hits.length; i += 1) {
+    const pose = hits[i].getPose(referenceSpace);
+    const up = pose?.transform.matrix[5] ?? 0;
+    if (up > best) {
+      best = up;
+      chosen = hits[i];
+    }
+  }
+  return chosen || hits[0] || null;
 }
 
 function guardDepthBinding() {
@@ -1999,7 +2014,7 @@ function updateHitTest(view, copy, frame) {
     return null;
   }
 
-  const hit = frame.getHitTestResults(view.hitTestSource)[0];
+  const hit = tableHit(frame, view.hitTestSource, referenceSpace);
   const pose = hit?.getPose(referenceSpace);
   if (!pose) {
     view.blockedSurface = false;
@@ -2287,7 +2302,18 @@ function beginScan() {
     view.hitTestSourceRequested = true;
     const viewerSpace = await session.requestReferenceSpace("viewer");
     if (view.session !== session) return;
-    view.hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
+    const hitTestInit = { space: viewerSpace, entityTypes: ["plane", "point"] };
+    if (typeof XRRay === "function") {
+      hitTestInit.offsetRay = new XRRay(
+        { x: 0, y: 0, z: 0, w: 1 },
+        { x: 0, y: -0.45, z: -1, w: 0 }
+      );
+    }
+    try {
+      view.hitTestSource = await session.requestHitTestSource(hitTestInit);
+    } catch {
+      view.hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
+    }
     if (active !== view) return;
 
     view.pointers = new Map();
