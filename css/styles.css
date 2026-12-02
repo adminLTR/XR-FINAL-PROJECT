@@ -1320,17 +1320,20 @@ button { cursor: pointer; }
 .viewer.is-detail .viewer-actions {
   bottom: auto;
   top: calc(118px + env(safe-area-inset-top));
+  right: 14px;
+  left: auto;
 }
 
 .viewer-alert[hidden] { display: none; }
 
 .viewer-actions {
   position: absolute;
-  left: 14px;
+  left: auto;
   right: 14px;
   bottom: calc(16px + env(safe-area-inset-bottom));
-  display: grid;
-  gap: 8px;
+  width: max-content;
+  display: flex;
+  justify-content: flex-end;
   pointer-events: auto;
   z-index: 6;
 }
@@ -1340,13 +1343,14 @@ button { cursor: pointer; }
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 100%;
-  min-height: 48px;
+  width: auto;
+  min-height: 34px;
   margin: 0;
-  padding: 0 18px;
+  padding: 0 12px;
   border: 0;
   border-radius: 999px;
   font: inherit;
+  font-size: 0.78rem;
   font-weight: 600;
 }
 
