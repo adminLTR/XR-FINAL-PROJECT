@@ -656,6 +656,9 @@ function shellMarkup(menu) {
         <button class="viewer-pin" type="button" data-action="pin-dish" hidden>${esc(copy.pin)}</button>
         <button class="viewer-close" type="button" data-action="close-ar">${esc(copy.closeAR)}</button>
       </div>
+      <div class="ingredient-bin" hidden aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="32" height="32" aria-hidden="true"><path d="M6 2.5 H10 M3.5 4.5 H12.5 M5 4.5 V13 Q5 14 6 14 H10 Q11 14 11 13 V4.5 M7 6.5 V12 M9 6.5 V12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>
+      </div>
       <div class="viewer-card" hidden>
         <div class="viewer-heading">
           <h1></h1>
@@ -932,7 +935,9 @@ function showWorldLayer() {
     const awaiting = active.dishPlaced && active.placed && !active.placed.userData.pin;
     const copy = copyOf(active.menu);
     const placed = active.sim ? copy.simKeptHint : copy.pinChoice;
-    setViewerHint(awaiting ? placed : copy.selectHint);
+    if (awaiting) setViewerHint(placed);
+    else if (world.pinned.length) setViewerHint(copy.pinnedHint);
+    else setViewerHint(copy.selectHint);
   }
   syncPlaceActions();
 }
@@ -1854,17 +1859,8 @@ function pinLiveDish(view, { silent = false } = {}) {
   return true;
 }
 
-function settlePlacedDish(view) {
-  if (!view?.sim || !view.dishPlaced || !view.placed || !view.model) return false;
-  const placedId = view.dishId;
-  const item = view.queueItem;
-  const same = Boolean(item && item.id === placedId);
-  if (!pinLiveDish(view, { silent: true })) return false;
-  if (same) {
-    dequeueToken(item.token);
-    view.queueItem = null;
-  }
-  return true;
+function settlePlacedDish() {
+  return false;
 }
 
 function commitPlacedDish(view) {
@@ -1873,8 +1869,8 @@ function commitPlacedDish(view) {
   if (item) dequeueToken(item.token);
   view.queueItem = null;
   showToast(copyOf(view.menu).pinnedToast);
-  showMenuLayer();
-  paintShell(view.menu, shellState());
+  showWorldLayer();
+  setViewerHint(copyOf(view.menu).pinnedHint);
 }
 
 function removeSelectedDish() {
@@ -2015,6 +2011,7 @@ function lockDish(view, copy, hit, referenceSpace) {
         return;
       }
       slot.anchor = anchor;
+      if (view.anchorSlot === slot) view.anchor = anchor;
     }).catch(() => {});
   } catch {
     /* El plato ya quedó anclado en espacio local. */
@@ -2031,11 +2028,47 @@ function stickGroup(group) {
   group.updateMatrix();
 }
 
+function anchorPose(anchor, frame, referenceSpace) {
+  if (!anchor?.anchorSpace || !frame || !referenceSpace) return false;
+  let pose = null;
+  try {
+    pose = frame.getPose(anchor.anchorSpace, referenceSpace);
+  } catch {
+    return false;
+  }
+  if (!pose) return false;
+  _eyeWorld.fromArray(pose.transform.matrix);
+  _eyeWorld.decompose(_hitPos, _hitQuat, _hitScale);
+  _hitEuler.setFromQuaternion(_hitQuat, "YXZ");
+  return true;
+}
+
+function holdGroup(group, anchor, frame, referenceSpace) {
+  if (!group || group.userData.loose) return;
+  if (active?.grab?.group === group || active?.twist?.group === group || active?.simRotate?.group === group) return;
+  if (!anchorPose(anchor, frame, referenceSpace)) {
+    stickGroup(group);
+    return;
+  }
+  group.position.copy(_hitPos);
+  group.rotation.set(0, _hitEuler.y, 0);
+  group.scale.set(1, 1, 1);
+  group.updateMatrix();
+  group.userData.worldLock = {
+    x: _hitPos.x,
+    y: _hitPos.y,
+    z: _hitPos.z,
+    yaw: _hitEuler.y,
+  };
+}
+
 function stickDish(view, frame) {
   const referenceSpace = view.renderer.xr.getReferenceSpace();
   if (!referenceSpace) return;
-  for (const pin of world.pinned) stickGroup(pin.group, pin.slot?.anchor, frame, referenceSpace);
-  if (view.dishPlaced && view.placed && view.anchor) stickGroup(view.placed, view.anchor, frame, referenceSpace);
+  for (const pin of world.pinned) holdGroup(pin.group, pin.slot?.anchor, frame, referenceSpace);
+  if (view.dishPlaced && view.placed) {
+    holdGroup(view.placed, view.anchor || view.anchorSlot?.anchor, frame, referenceSpace);
+  }
 }
 
 function tryPlaceDish(view) {

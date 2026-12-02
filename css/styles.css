@@ -1354,6 +1354,31 @@ button { cursor: pointer; }
 
 .viewer-pin[hidden] { display: none; }
 
+.ingredient-bin {
+  position: absolute;
+  top: 46%;
+  right: 16px;
+  z-index: 7;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: rgba(88, 28, 18, 0.92);
+  color: #fff8ee;
+  pointer-events: none;
+  transform: translateY(-50%) scale(1);
+  transition: transform 0.16s ease;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+
+.ingredient-bin[hidden] { display: none !important; }
+
+.ingredient-bin.is-armed {
+  transform: translateY(-50%) scale(1.32);
+  background: rgba(168, 48, 28, 0.96);
+}
+
 .viewer-close {
   background: rgba(16, 12, 10, 0.72);
   color: #f6efe4;
