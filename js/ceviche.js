@@ -335,8 +335,9 @@ export function tickCeviche(groups, dt) {
 }
 
 function rayFrom(view, event) {
-  const cam = view.renderer.xr.getCamera();
-  const camera = cam.cameras?.[0] || cam;
+  const presenting = view.renderer.xr.isPresenting;
+  const cam = presenting ? view.renderer.xr.getCamera() : null;
+  const camera = presenting ? (cam.cameras?.[0] || cam) : view.camera;
   const width = window.innerWidth || 1;
   const height = window.innerHeight || 1;
   _ndc.set((event.clientX / width) * 2 - 1, -(event.clientY / height) * 2 + 1);
@@ -364,7 +365,7 @@ function hostOf(node) {
 }
 
 export function beginCevicheDrag(view, event, groups) {
-  if (!view.session) return null;
+  if (!view.session && !view.sim) return null;
   const nodes = [];
   for (const group of groups) {
     const asm = group.userData.assembly;

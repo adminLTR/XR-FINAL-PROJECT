@@ -108,6 +108,10 @@ let pickedIds = [];
 let holdTimer = 0;
 let holdFired = false;
 
+function isLive(view = active) {
+  return Boolean(view && (view.session || view.sim));
+}
+
 function queryAR() {
   if (arSupport) return arSupport;
   arSupport = (async () => {
@@ -389,8 +393,11 @@ function dequeueCurrent(view) {
 
 function placeQueueLabel(copy) {
   const n = pickedIds.length;
-  if (n > 1) return copy.placeQueueN.replace("{n}", String(n));
-  return copy.placeQueue;
+  const trial = active?.arReady === false;
+  const single = trial ? copy.simPlaceQueue : copy.placeQueue;
+  const many = trial ? copy.simPlaceQueueN : copy.placeQueueN;
+  if (n > 1) return many.replace("{n}", String(n));
+  return single;
 }
 
 function shellState() {
@@ -499,7 +506,8 @@ function urlRow(menu, label) {
 function carta(menu) {
   const copy = copyOf(menu);
   const picking = pickMode;
-  const live = Boolean(active?.session);
+  const live = isLive(active);
+  const trial = active?.arReady === false;
   const arHidden = active?.arReady === false || live;
   const sections = MENUS[menu].sections.map((section) => {
     const title = textSection(menu, section).title;
@@ -535,12 +543,12 @@ function carta(menu) {
           <h1>${esc(copy.carta)}</h1>
           <p class="kitchen">${esc(copy.kitchen)}</p>
           ${langSwitch(menu)}
-          <p class="hint">${esc(copy.hint)}</p>
+          <p class="hint">${esc(trial ? copy.simMenuHint : copy.hint)}</p>
         </header>
         ${sections}
         ${!picking && placeQueue.length ? `
         <div class="place-bar">
-          <button class="ar-btn" type="button" data-action="resume-queue">${esc(copy.placeQueueN.replace("{n}", String(placeQueue.length)))}</button>
+          <button class="ar-btn" type="button" data-action="resume-queue">${esc((trial ? copy.simPlaceQueueN : copy.placeQueueN).replace("{n}", String(placeQueue.length)))}</button>
         </div>` : ""}
         <div class="menu-actions"${picking ? " hidden" : ""}>
           <button class="ar-btn" type="button" data-action="start-ar"${arHidden ? " hidden" : ""}>${esc(copy.scan)}</button>
@@ -805,6 +813,8 @@ function stopViewer() {
   current.anchorSlot = null;
   unbindOverlay(current);
   if (current.overlay) current.overlay.style.pointerEvents = "";
+  current.sim = false;
+  disposeTable(current);
   current.occluder?.geometry.dispose();
   current.occluder?.material.dispose();
   const session = current.session;
@@ -835,7 +845,7 @@ function setViewerHint(text) {
 }
 
 function syncArButton() {
-  const live = Boolean(active?.session);
+  const live = isLive(active);
   app.querySelectorAll("[data-action='start-ar']").forEach((btn) => {
     btn.hidden = active?.arReady === false || live;
   });
@@ -850,7 +860,7 @@ function syncPlaceActions() {
   const copy = view?.menu ? copyOf(view.menu) : null;
   const pinBtn = app.querySelector(".viewer-pin");
   const closeBtn = app.querySelector(".viewer-close");
-  const awaiting = Boolean(view?.session && view.dishPlaced && view.placed && !view.placed.userData.pin);
+  const awaiting = Boolean(isLive(view) && view.dishPlaced && view.placed && !view.placed.userData.pin);
   if (pinBtn) {
     pinBtn.hidden = !awaiting;
     if (copy) pinBtn.textContent = copy.pin;
@@ -866,7 +876,7 @@ function showMenuLayer() {
   if (card) card.hidden = true;
   active?.selectRing?.removeFromParent();
   if (active) active.selectedGroup = null;
-  if (active?.session) {
+  if (isLive(active)) {
     viewer?.classList.add("is-live");
     if (hud) hud.hidden = true;
     active.suspendPlace = true;
@@ -909,7 +919,9 @@ function showWorldLayer() {
     active.liveReady = false;
     if (active.reticle) active.reticle.visible = false;
     const awaiting = active.dishPlaced && active.placed && !active.placed.userData.pin;
-    setViewerHint(awaiting ? copyOf(active.menu).pinChoice : copyOf(active.menu).selectHint);
+    const copy = copyOf(active.menu);
+    const placed = active.sim ? copy.simKeptHint : copy.pinChoice;
+    setViewerHint(awaiting ? placed : copy.selectHint);
   }
   syncPlaceActions();
 }
@@ -990,7 +1002,9 @@ function prefetchQueueModels() {
 function queueScanHint(menu, dishId) {
   const copy = copyOf(menu);
   const rest = placeQueue.slice(1);
-  const loading = isDishModelReady(dishId) ? copy.scanHint : copy.modelLoading;
+  const scan = active?.sim ? copy.simScanHint : copy.scanHint;
+  const pending = active?.sim ? copy.simModelLoading : copy.modelLoading;
+  const loading = isDishModelReady(dishId) ? scan : pending;
   if (!rest.length) return loading;
   const found = findDish(rest[0].menu, rest[0].id);
   const name = found ? textDish(rest[0].menu, found.dish).name : "";
@@ -1006,8 +1020,7 @@ function startPlacement() {
     view.arReady = supported;
     syncArButton();
     if (!supported) {
-      showToast(copyOf(view.menu).arUnsupported);
-      placeQueue.length = 0;
+      beginTable();
       return;
     }
     if (view.session) beginQueuePlacement();
@@ -1018,8 +1031,8 @@ function startPlacement() {
 function beginQueuePlacement() {
   const view = active;
   const next = placeQueue[0];
-  if (!view?.session || !next) {
-    if (view?.session) showWorldLayer();
+  if (!isLive(view) || !next) {
+    if (isLive(view)) showWorldLayer();
     else showMenuLayer();
     return;
   }
@@ -1033,6 +1046,7 @@ function beginQueuePlacement() {
     return;
   }
   mountLiveDish(view, next.menu, next.id);
+  if (view.sim && world.pinned.length && !view.orbit?.userZoom) frameTableCamera(view);
 }
 
 function mountShell(menu) {
@@ -1053,7 +1067,9 @@ function mountShell(menu) {
     if (generation !== token || active !== view) return;
     view.arReady = supported;
     syncArButton();
-    if (placeQueue.length && supported) startPlacement();
+    const hint = app.querySelector(".menu-card .hint");
+    if (hint && !supported) hint.textContent = copyOf(view.menu).simMenuHint;
+    if (placeQueue.length) startPlacement();
   });
 }
 
@@ -1549,7 +1565,7 @@ function selectGroup(view, group, hint) {
 function assemblyHint(group, menu) {
   const asm = group.userData.assembly;
   const copy = copyOf(menu);
-  if (!asm) return copy.spinHint;
+  if (!asm) return active?.sim ? copy.simSpinHint : copy.spinHint;
   if (asm.phase === "open" || asm.phase === "opening") return copy.cevicheOpenHint;
   return copy.cevicheHint;
 }
@@ -1597,6 +1613,7 @@ function groupOf(object, groups) {
 }
 
 function xrCamera(view) {
+  if (!view.renderer.xr.isPresenting) return view.camera;
   const cam = view.renderer.xr.getCamera();
   return cam.cameras?.[0] || cam;
 }
@@ -1625,7 +1642,7 @@ function setPointerRay(view, event) {
 }
 
 function dishHitAtPointer(view, event) {
-  if (!view.session) return null;
+  if (!isLive(view)) return null;
   const groups = placedGroups(view);
   if (!groups.length) return null;
   setPointerRay(view, event);
@@ -1649,7 +1666,7 @@ function dishHitAtPointer(view, event) {
 }
 
 function selectDishAtPointer(view, event) {
-  if (!view.session) return null;
+  if (!isLive(view)) return null;
   const groups = placedGroups(view);
   if (!groups.length) return null;
   const cam = setPointerRay(view, event);
@@ -1695,10 +1712,14 @@ function unbindOverlay(view) {
   view.overlay?.removeEventListener("pointermove", view.onPointerMoveAR);
   view.overlay?.removeEventListener("pointerup", view.onPointerUpAR);
   view.overlay?.removeEventListener("pointercancel", view.onPointerUpAR);
+  view.overlay?.removeEventListener("wheel", view.onSimWheel);
+  view.overlay?.removeEventListener("contextmenu", view.onSimMenu);
   view.pointers?.clear();
   view.grab = null;
   cancelCevicheDrag(view);
   view.twist = null;
+  view.simRotate = null;
+  view.inputBound = false;
 }
 
 function markLoose(group) {
@@ -1745,6 +1766,7 @@ function updateGrab(view, event) {
   _tableHit.x += grab.offsetX;
   _tableHit.z += grab.offsetZ;
   _tableHit.y = grab.y;
+  if (view.sim && Math.hypot(_tableHit.x, _tableHit.z) > (view.tableRadius || 1) - 0.04) return;
   if (Math.hypot(_tableHit.x - grab.originX, _tableHit.z - grab.originZ) > GRAB_MAX_M) return;
   const radius = grab.group.userData.pin?.radius || liveRadiusOf(view);
   if (overlapsPins(_tableHit, radius, grab.group)) return;
@@ -1782,7 +1804,7 @@ function updateTwist(view) {
 }
 
 function pinLiveDish(view, { silent = false } = {}) {
-  if (!view?.session) return false;
+  if (!isLive(view)) return false;
   const copy = copyOf(view.menu);
   if (!view.dishPlaced || !view.placed || !view.model) {
     if (!silent) showViewerAlert(copy.pinNeedPlace);
@@ -1818,6 +1840,19 @@ function pinLiveDish(view, { silent = false } = {}) {
   return true;
 }
 
+function settlePlacedDish(view) {
+  if (!view?.sim || !view.dishPlaced || !view.placed || !view.model) return false;
+  const placedId = view.dishId;
+  const item = view.queueItem;
+  const same = Boolean(item && item.id === placedId);
+  if (!pinLiveDish(view, { silent: true })) return false;
+  if (same) {
+    dequeueToken(item.token);
+    view.queueItem = null;
+  }
+  return true;
+}
+
 function commitPlacedDish(view) {
   const item = view.queueItem;
   if (!pinLiveDish(view, { silent: true })) return;
@@ -1844,7 +1879,7 @@ function removeSelectedDish() {
   view.scene.remove(group);
   const card = app.querySelector(".viewer-card");
   if (card) card.hidden = true;
-  if (view.session) showWorldLayer();
+  if (isLive(view)) showWorldLayer();
   else showMenuLayer();
 }
 
@@ -1878,11 +1913,12 @@ function skipFailedDish(view, menu) {
   showToast(copyOf(menu).modelFailed);
   dequeueCurrent(view);
   if (placeQueue.length) beginQueuePlacement();
-  else if (view.session) showWorldLayer();
+  else if (isLive(view)) showWorldLayer();
   else showMenuLayer();
 }
 
 function mountLiveDish(view, menu, dishId) {
+  settlePlacedDish(view);
   retireUnpinnedLive(view);
   const token = (view.liveToken || 0) + 1;
   view.liveToken = token;
@@ -1927,7 +1963,8 @@ function mountLiveDish(view, menu, dishId) {
     setDishScale(view, DISH_SCALE_AR);
     view.liveRadius = worldFootprint(placed);
     if (!view.dishPlaced) {
-      setViewerHint(view.surfaceValid ? copyOf(menu).placeHint : queueScanHint(menu, dishId));
+      const ready = view.sim ? copyOf(menu).simPlaceHint : copyOf(menu).placeHint;
+      setViewerHint(view.surfaceValid ? ready : queueScanHint(menu, dishId));
     }
   }).catch(() => {
     if (view.liveToken !== token || view.placed !== placed) return;
@@ -1973,7 +2010,7 @@ function lockDish(view, copy, hit, referenceSpace) {
 function stickGroup(group) {
   const lock = group?.userData.worldLock;
   if (!lock || group.userData.loose) return;
-  if (active?.grab?.group === group || active?.twist?.group === group) return;
+  if (active?.grab?.group === group || active?.twist?.group === group || active?.simRotate?.group === group) return;
   group.position.set(lock.x, lock.y, lock.z);
   group.rotation.set(0, lock.yaw, 0);
   group.scale.set(1, 1, 1);
@@ -1988,9 +2025,15 @@ function stickDish(view, frame) {
 }
 
 function tryPlaceDish(view) {
-  if (!view.session || !view.liveReady || view.suspendPlace || view.dishPlaced || view.placing) return;
+  if (!isLive(view) || !view.liveReady || view.suspendPlace || view.dishPlaced || view.placing) return;
   if (!view.model) {
     showViewerAlert(copyOf(view.menu).modelLoading);
+    return;
+  }
+  if (view.sim) {
+    updateSimAim(view, copyOf(view.menu));
+    if (view.simPoint) lockDishAtPoint(view, copyOf(view.menu), view.simPoint);
+    else showViewerAlert(view.blockedOverlap ? copyOf(view.menu).overlapAlert : copyOf(view.menu).simMiss);
     return;
   }
   view.placeRequested = true;
@@ -2250,9 +2293,418 @@ function drawXR(view, copy, frame) {
   view.renderer.render(view.scene, view.camera);
 }
 
-function beginScan() {
+function applyOrbit(view) {
+  const orbit = view.orbit;
+  if (!orbit) return;
+  const cp = Math.cos(orbit.pitch);
+  view.camera.position.set(
+    Math.sin(orbit.yaw) * orbit.radius * cp,
+    Math.sin(orbit.pitch) * orbit.radius,
+    Math.cos(orbit.yaw) * orbit.radius * cp,
+  );
+  view.camera.lookAt(0, 0, 0);
+  view.camera.updateMatrixWorld();
+}
+
+function frameTableCamera(view) {
+  if (!view?.camera) return;
+  view.camera.fov = 38;
+  view.camera.updateProjectionMatrix();
+  const framed = world.pinned.length ? 0.78 : 0.36;
+  const aspect = Math.max(view.camera.aspect || 1, 0.42);
+  const vFov = view.camera.fov * Math.PI / 180;
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+  const limit = Math.min(vFov, hFov);
+  const dist = (framed * 1.08) / Math.tan(limit / 2);
+  const prev = view.orbit;
+  view.orbit = {
+    yaw: prev?.yaw || 0.35,
+    pitch: prev?.pitch ?? 0.72,
+    radius: prev?.userZoom ? prev.radius : dist,
+    userZoom: Boolean(prev?.userZoom),
+  };
+  applyOrbit(view);
+}
+
+function ensureTable(view) {
+  if (view.table) {
+    view.table.visible = true;
+    return;
+  }
+  const radius = 1.08;
+  view.tableRadius = radius;
+  const group = new THREE.Group();
+  group.name = "sim-table";
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8d5b3c, roughness: 0.78, metalness: 0.02 });
+  const edge = new THREE.MeshStandardMaterial({ color: 0x5c3b28, roughness: 0.72, metalness: 0.03 });
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.05, 72), wood);
+  top.position.y = -0.025;
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.94, radius * 0.86, 0.09, 48), edge);
+  skirt.position.y = -0.09;
+  const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.62, 24), edge);
+  foot.position.y = -0.44;
+  group.add(top, skirt, foot);
+  view.scene.add(group);
+  view.table = group;
+}
+
+function disposeTable(view) {
+  const table = view?.table;
+  if (!table) return;
+  table.traverse((node) => {
+    node.geometry?.dispose();
+    node.material?.dispose?.();
+  });
+  view.scene?.remove(table);
+  view.table = null;
+}
+
+function updateSimAim(view, copy) {
+  if (!view.liveReady || view.suspendPlace || view.dishPlaced) {
+    view.reticle.visible = false;
+    view.surfaceValid = false;
+    view.simPoint = null;
+    view.blockedOverlap = false;
+    return;
+  }
+  const aim = {
+    clientX: view.aimReady ? view.aimX : window.innerWidth / 2,
+    clientY: view.aimReady ? view.aimY : window.innerHeight / 2,
+  };
+  setPointerRay(view, aim);
+  _tablePlane.setFromNormalAndCoplanarPoint(_worldUp, _searchPos.set(0, 0, 0));
+  if (!_raycaster.ray.intersectPlane(_tablePlane, _tableHit)) {
+    view.reticle.visible = false;
+    view.surfaceValid = false;
+    view.simPoint = null;
+    view.blockedSurface = true;
+    return;
+  }
+  const onTable = Math.hypot(_tableHit.x, _tableHit.z) <= (view.tableRadius || 1) - 0.03;
+  const overlap = onTable && overlapsPins(_tableHit, liveRadiusOf(view));
+  const valid = onTable && !overlap && Boolean(view.model);
+  view.blockedSurface = !onTable;
+  view.blockedOverlap = overlap;
+  view.surfaceValid = valid;
+  if (!view.aimPoint) view.aimPoint = new THREE.Vector3();
+  view.aimPoint.copy(_tableHit);
+  view.simPoint = valid ? view.aimPoint : null;
+  const footprint = Math.max(liveRadiusOf(view), 0.12);
+  view.reticle.matrixAutoUpdate = true;
+  view.reticle.quaternion.identity();
+  view.reticle.position.set(_tableHit.x, 0.02, _tableHit.z);
+  view.reticle.scale.setScalar(footprint / 0.09);
+  view.reticle.visible = true;
+  view.reticle.material.color.setHex(overlap ? RETICLE_BLOCK : valid ? RETICLE_READY : RETICLE_SCAN);
+  if (overlap) {
+    if (!view.overlapSeen) {
+      view.overlapSeen = true;
+      view.surfaceSeen = false;
+      setViewerHint(copy.overlapHint);
+    }
+    return;
+  }
+  if (view.overlapSeen) view.overlapSeen = false;
+  if (!view.model) setViewerHint(copy.simModelLoading);
+  else if (valid && !view.surfaceSeen) {
+    view.surfaceSeen = true;
+    setViewerHint(copy.simPlaceHint);
+  } else if (!valid && view.surfaceSeen) {
+    view.surfaceSeen = false;
+    setViewerHint(copy.simScanHint);
+  }
+}
+
+function lockDishAtPoint(view, copy, point) {
+  if (!view.model || !view.placed || view.dishPlaced || view.placing) return;
+  const matrix = new THREE.Matrix4().compose(
+    new THREE.Vector3(point.x, 0.004, point.z),
+    new THREE.Quaternion(),
+    new THREE.Vector3(1, 1, 1),
+  );
+  view.placing = true;
+  view.dishPlaced = true;
+  view.surfaceValid = false;
+  view.reticle.visible = false;
+  view.simPoint = null;
+  applyLockedMatrix(view, matrix.elements);
+  setDishScale(view, DISH_SCALE_AR);
+  view.placed.visible = true;
+  view.placed.userData.menu = view.menu;
+  view.placed.userData.dishId = view.dishId;
+  view.liveRadius = worldFootprint(view.placed);
+  view.anchorSlot = { anchor: null, cancelled: false };
+  view.anchor = null;
+  view.placing = false;
+  setViewerHint(copy.simKeptHint);
+  syncPlaceActions();
+}
+
+function drawSim(view) {
+  if (active !== view || !view.sim) return;
+  updateSimAim(view, copyOf(view.menu));
+  for (const pin of world.pinned) stickGroup(pin.group);
+  if (view.dishPlaced && view.placed) stickGroup(view.placed);
+  const now = performance.now();
+  const dt = view.asmClock ? (now - view.asmClock) / 1000 : 0;
+  view.asmClock = now;
+  tickCeviche(placedGroups(view), dt);
+  view.renderer.render(view.scene, view.camera);
+}
+
+function beginSimGesture(view, event) {
+  if (!view.sim || isHudEvent(event)) return false;
+  const rotateButton = event.button === 2;
+  const shiftSpin = event.button === 0 && event.shiftKey;
+  if (!rotateButton && !shiftSpin) return false;
+  const group = dishHitAtPointer(view, event);
+  if (shiftSpin && !group) return false;
+  view.suppressPlace = true;
+  view.simRotate = {
+    pointerId: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    group: group || null,
+    yaw: group ? group.rotation.y : 0,
+    pitch: view.orbit?.pitch || 0.96,
+    orbitYaw: view.orbit?.yaw || 0,
+    orbit: rotateButton && !group,
+  };
+  if (!view.pointers) view.pointers = new Map();
+  view.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  try {
+    event.currentTarget?.setPointerCapture?.(event.pointerId);
+  } catch {
+    /* El overlay sigue recibiendo el gesto. */
+  }
+  return true;
+}
+
+function moveSimGesture(view, event) {
+  const spin = view.simRotate;
+  if (!spin || spin.pointerId !== event.pointerId) return false;
+  const dx = event.clientX - spin.x;
+  const dy = event.clientY - spin.y;
+  if (spin.orbit && view.orbit) {
+    view.orbit.yaw = spin.orbitYaw - dx * 0.008;
+    view.orbit.pitch = Math.min(1.32, Math.max(0.38, spin.pitch + dy * 0.005));
+    view.orbit.userZoom = true;
+    applyOrbit(view);
+    return true;
+  }
+  if (spin.group) {
+    spin.group.rotation.set(0, spin.yaw - dx * 0.012, 0);
+    spin.group.updateMatrix();
+    if (Math.abs(dx) + Math.abs(dy) > 2) markLoose(spin.group);
+  }
+  return true;
+}
+
+function bindWorldInput(view) {
+  if (view.inputBound) return;
+  view.inputBound = true;
+  const overlay = app.querySelector(".viewer-overlay");
+  view.pointers = new Map();
+  view.onPlacePointer = (event) => {
+    if (view.sim) {
+      view.aimX = event.clientX;
+      view.aimY = event.clientY;
+      view.aimReady = true;
+    }
+    if (beginSimGesture(view, event)) return;
+    if (!isLive(view) || event.button) return;
+    view.lastPointerAt = performance.now();
+    view.looseTap = null;
+    if (isHudControl(event)) {
+      view.suppressPlace = true;
+      return;
+    }
+    if (!view.pointers) view.pointers = new Map();
+    view.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (!isHudEvent(event)) {
+      try {
+        event.currentTarget?.setPointerCapture?.(event.pointerId);
+      } catch {
+        /* El overlay sigue recibiendo el gesto. */
+      }
+    }
+    if (view.pointers.size >= 2) {
+      view.suppressPlace = true;
+      const dragged = cancelCevicheDrag(view);
+      if (dragged?.removed) syncOmitUI(dragged.group);
+      if (view.selectedGroup && !view.twist) beginTwist(view);
+      return;
+    }
+    if (isHudEvent(event)) {
+      view.suppressPlace = true;
+      return;
+    }
+    const ingredientGroup = beginCevicheDrag(view, event, placedGroups(view));
+    if (ingredientGroup) {
+      view.suppressPlace = true;
+      if (view.selectedGroup !== ingredientGroup) selectGroup(view, ingredientGroup);
+      return;
+    }
+    const hitGroup = dishHitAtPointer(view, event);
+    if (hitGroup) {
+      view.suppressPlace = true;
+      const already = view.selectedGroup === hitGroup;
+      if (!already) {
+        if (view.selectedGroup) closeCevicheIfOpen(view.selectedGroup);
+        selectGroup(view, hitGroup);
+      }
+      beginGrab(view, event, hitGroup);
+      if (view.grab) view.grab.separate = already;
+      return;
+    }
+    const loose = selectDishAtPointer(view, event);
+    if (loose) {
+      view.suppressPlace = true;
+      const already = view.selectedGroup === loose;
+      if (!already) {
+        if (view.selectedGroup) closeCevicheIfOpen(view.selectedGroup);
+        selectGroup(view, loose);
+      }
+      view.looseTap = {
+        pointerId: event.pointerId,
+        group: loose,
+        separate: already,
+        x: event.clientX,
+        y: event.clientY,
+      };
+      return;
+    }
+    tryPlaceDish(view);
+  };
+  view.onPointerMoveAR = (event) => {
+    if (view.sim) {
+      view.aimX = event.clientX;
+      view.aimY = event.clientY;
+      view.aimReady = true;
+    }
+    if (moveSimGesture(view, event)) {
+      event.preventDefault();
+      return;
+    }
+    const pt = view.pointers?.get(event.pointerId);
+    if (!pt) return;
+    pt.x = event.clientX;
+    pt.y = event.clientY;
+    if (view.twist) {
+      event.preventDefault();
+      updateTwist(view);
+    } else if (moveCevicheDrag(view, event)) {
+      event.preventDefault();
+    } else if (view.grab) {
+      event.preventDefault();
+      updateGrab(view, event);
+    }
+  };
+  view.onPointerUpAR = (event) => {
+    const spinning = view.simRotate?.pointerId === event.pointerId;
+    if (spinning) view.simRotate = null;
+    view.pointers?.delete(event.pointerId);
+    if (spinning) return;
+    const twisting = Boolean(view.twist);
+    if (view.twist && (view.pointers?.size || 0) < 2) view.twist = null;
+    const dragged = endCevicheDrag(view, event);
+    if (dragged?.removed) syncOmitUI(dragged.group);
+    if (dragged) {
+      view.looseTap = null;
+      return;
+    }
+    const loose = view.looseTap;
+    view.looseTap = null;
+    if (loose && loose.pointerId === event.pointerId && loose.separate && !twisting) {
+      const moved = Math.hypot(event.clientX - loose.x, event.clientY - loose.y);
+      if (moved < 12) {
+        const menu = loose.group.userData.pin?.menu || loose.group.userData.menu || view.menu;
+        const next = toggleCeviche(loose.group, xrCamera(view), menuLang(menu));
+        if (next) setViewerHint(assemblyHint(loose.group, menu));
+      }
+    }
+    if (view.grab && event.pointerId === view.grab.pointerId) {
+      const tapped = !view.grab.moved && !twisting && view.grab.separate;
+      const group = view.grab.group;
+      view.grab = null;
+      if (tapped) {
+        const menu = group.userData.pin?.menu || group.userData.menu || view.menu;
+        const next = toggleCeviche(group, xrCamera(view), menuLang(menu));
+        if (next) setViewerHint(assemblyHint(group, menu));
+      }
+    }
+  };
+  view.onSimWheel = (event) => {
+    if (!view.sim || !view.orbit) return;
+    event.preventDefault();
+    const factor = event.deltaY > 0 ? 1.08 : 0.92;
+    view.orbit.radius = Math.min(8.5, Math.max(0.85, view.orbit.radius * factor));
+    view.orbit.userZoom = true;
+    applyOrbit(view);
+  };
+  view.onSimMenu = (event) => {
+    if (view.sim) event.preventDefault();
+  };
+  view.overlay = overlay;
+  if (overlay) overlay.style.pointerEvents = "auto";
+  overlay?.addEventListener("pointerdown", view.onPlacePointer);
+  overlay?.addEventListener("pointermove", view.onPointerMoveAR);
+  overlay?.addEventListener("pointerup", view.onPointerUpAR);
+  overlay?.addEventListener("pointercancel", view.onPointerUpAR);
+  if (view.sim) {
+    overlay?.addEventListener("wheel", view.onSimWheel, { passive: false });
+    overlay?.addEventListener("contextmenu", view.onSimMenu);
+  }
+}
+
+function finishTable(view) {
+  if (!view) return;
+  view.sim = false;
+  cancelAnimationFrame(view.frame);
+  unbindOverlay(view);
+  if (view.overlay) view.overlay.style.pointerEvents = "";
+  disposeTable(view);
+  releaseWorld(view);
+  retireUnpinnedLive(view);
+  view.orbit = null;
+  view.aimReady = false;
+  placeQueue.length = 0;
+  viewerEl()?.classList.remove("is-live", "is-placing", "is-detail", "is-world", "is-sim");
+  if (active !== view) return;
+  showMenuLayer();
+  if (view.menu) paintShell(view.menu, shellState());
+}
+
+function beginTable() {
   const view = active;
   if (!view || view.session || view.starting) return;
+  if (!view.sim) {
+    view.sim = true;
+    viewerEl()?.classList.add("is-live", "is-sim");
+    ensureTable(view);
+    applyViewerLighting(view, true);
+    view.renderer.toneMappingExposure = 1.05;
+    if (view.lights.key) view.lights.key.intensity = 1.35;
+    if (view.lights.hemi) view.lights.hemi.intensity = 1.05;
+    if (view.lights.ambient) view.lights.ambient.intensity = 0.38;
+    bindWorldInput(view);
+    view.resize();
+    frameTableCamera(view);
+    showToast(copyOf(view.menu).simToast);
+    const loop = () => {
+      if (!view.sim || active !== view) return;
+      drawSim(view);
+      view.frame = requestAnimationFrame(loop);
+    };
+    view.frame = requestAnimationFrame(loop);
+  }
+  if (placeQueue.length) beginQueuePlacement();
+  else showWorldLayer();
+}
+
+function beginScan() {
+  const view = active;
+  if (!view || view.session || view.starting || view.sim) return;
   const copy = copyOf(view.menu);
   if (view.arReady === false) {
     showToast(copy.arUnsupported);
@@ -2340,124 +2792,7 @@ function beginScan() {
     }
     if (active !== view) return;
 
-    view.pointers = new Map();
-    view.onPlacePointer = (event) => {
-      if (!view.session || event.button) return;
-      view.lastPointerAt = performance.now();
-      view.looseTap = null;
-      if (isHudControl(event)) {
-        view.suppressPlace = true;
-        return;
-      }
-      if (!view.pointers) view.pointers = new Map();
-      view.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (!isHudEvent(event)) {
-        try {
-          event.currentTarget?.setPointerCapture?.(event.pointerId);
-        } catch {
-          /* El overlay sigue recibiendo el gesto. */
-        }
-      }
-      if (view.pointers.size >= 2) {
-        view.suppressPlace = true;
-        const dragged = cancelCevicheDrag(view);
-        if (dragged?.removed) syncOmitUI(dragged.group);
-        if (view.selectedGroup && !view.twist) beginTwist(view);
-        return;
-      }
-      if (isHudEvent(event)) {
-        view.suppressPlace = true;
-        return;
-      }
-      const ingredientGroup = beginCevicheDrag(view, event, placedGroups(view));
-      if (ingredientGroup) {
-        view.suppressPlace = true;
-        if (view.selectedGroup !== ingredientGroup) selectGroup(view, ingredientGroup);
-        return;
-      }
-      const hitGroup = dishHitAtPointer(view, event);
-      if (hitGroup) {
-        view.suppressPlace = true;
-        const already = view.selectedGroup === hitGroup;
-        if (!already) {
-          if (view.selectedGroup) closeCevicheIfOpen(view.selectedGroup);
-          selectGroup(view, hitGroup);
-        }
-        beginGrab(view, event, hitGroup);
-        if (view.grab) view.grab.separate = already;
-        return;
-      }
-      const loose = selectDishAtPointer(view, event);
-      if (loose) {
-        view.suppressPlace = true;
-        const already = view.selectedGroup === loose;
-        if (!already) {
-          if (view.selectedGroup) closeCevicheIfOpen(view.selectedGroup);
-          selectGroup(view, loose);
-        }
-        view.looseTap = {
-          pointerId: event.pointerId,
-          group: loose,
-          separate: already,
-          x: event.clientX,
-          y: event.clientY,
-        };
-        return;
-      }
-      tryPlaceDish(view);
-    };
-    view.onPointerMoveAR = (event) => {
-      const pt = view.pointers?.get(event.pointerId);
-      if (!pt) return;
-      pt.x = event.clientX;
-      pt.y = event.clientY;
-      if (view.twist) {
-        event.preventDefault();
-        updateTwist(view);
-      } else if (moveCevicheDrag(view, event)) {
-        event.preventDefault();
-      } else if (view.grab) {
-        event.preventDefault();
-        updateGrab(view, event);
-      }
-    };
-    view.onPointerUpAR = (event) => {
-      view.pointers?.delete(event.pointerId);
-      const twisting = Boolean(view.twist);
-      if (view.twist && (view.pointers?.size || 0) < 2) view.twist = null;
-      const dragged = endCevicheDrag(view, event);
-      if (dragged?.removed) syncOmitUI(dragged.group);
-      if (dragged) {
-        view.looseTap = null;
-        return;
-      }
-      const loose = view.looseTap;
-      view.looseTap = null;
-      if (loose && loose.pointerId === event.pointerId && loose.separate && !twisting) {
-        const moved = Math.hypot(event.clientX - loose.x, event.clientY - loose.y);
-        if (moved < 12) {
-          const menu = loose.group.userData.pin?.menu || loose.group.userData.menu || view.menu;
-          const next = toggleCeviche(loose.group, xrCamera(view), menuLang(menu));
-          if (next) setViewerHint(assemblyHint(loose.group, menu));
-        }
-      }
-      if (view.grab && event.pointerId === view.grab.pointerId) {
-        const tapped = !view.grab.moved && !twisting && view.grab.separate;
-        const group = view.grab.group;
-        view.grab = null;
-        if (tapped) {
-          const menu = group.userData.pin?.menu || group.userData.menu || view.menu;
-          const next = toggleCeviche(group, xrCamera(view), menuLang(menu));
-          if (next) setViewerHint(assemblyHint(group, menu));
-        }
-      }
-    };
-    view.overlay = overlay;
-    if (overlay) overlay.style.pointerEvents = "auto";
-    overlay?.addEventListener("pointerdown", view.onPlacePointer);
-    overlay?.addEventListener("pointermove", view.onPointerMoveAR);
-    overlay?.addEventListener("pointerup", view.onPointerUpAR);
-    overlay?.addEventListener("pointercancel", view.onPointerUpAR);
+    bindWorldInput(view);
     session.addEventListener("select", (event) => {
       if (view.suppressPlace || performance.now() - view.lastPointerAt < 400) {
         view.suppressPlace = false;
@@ -2534,6 +2869,7 @@ function setupThree(canvas) {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    if (active?.sim && active.renderer === renderer && !active.orbit?.userZoom) frameTableCamera(active);
   }
   resize();
   const observer = new ResizeObserver(resize);
@@ -2719,20 +3055,12 @@ function onClick(event) {
       applyPickState(menu);
       return;
     }
-    queryAR().then((supported) => {
-      if (active) active.arReady = supported;
-      syncArButton();
-      if (!supported) {
-        showDishInfo(menu, id);
-        return;
-      }
-      setPlaceQueue([makeQueueItem(menu, id)]);
-      startPlacement();
-    });
+    setPlaceQueue([makeQueueItem(menu, id)]);
+    startPlacement();
     return;
   }
 
-  if (active?.session && event.target.closest(".viewer-back, .viewer-card, .viewer-order")) {
+  if (isLive(active) && event.target.closest(".viewer-back, .viewer-card, .viewer-order")) {
     active.suppressPlace = true;
   }
 
@@ -2771,7 +3099,7 @@ function onClick(event) {
     return;
   }
   if (action?.dataset.action === "show-menu") {
-    if (active?.session) retireUnpinnedLive(active);
+    if (isLive(active) && !settlePlacedDish(active)) retireUnpinnedLive(active);
     showMenuLayer();
     paintShell(active?.menu || route().menu, shellState());
     return;
@@ -2781,12 +3109,13 @@ function onClick(event) {
     return;
   }
   if (action?.dataset.action === "show-world") {
-    if (!active?.session) return;
+    if (!isLive(active)) return;
     showWorldLayer();
     return;
   }
   if (action?.dataset.action === "close-ar") {
     if (active?.session) active.session.end().catch(() => {});
+    else if (active?.sim) finishTable(active);
     else showMenuLayer();
     return;
   }

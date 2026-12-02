@@ -1085,6 +1085,16 @@ button { cursor: pointer; }
 
 .viewer[data-accent="br"] { --accent: #9ddec0; }
 
+.viewer.is-sim {
+  background:
+    radial-gradient(ellipse at 50% 62%, #4e382c 0%, #241911 46%, #0c0a09 74%);
+}
+
+.viewer.is-sim.is-placing .viewer-overlay { cursor: crosshair; }
+
+.viewer.is-sim.is-world .viewer-overlay,
+.viewer.is-sim.is-detail .viewer-overlay { cursor: grab; }
+
 .viewer-canvas {
   position: absolute;
   inset: 0;
