@@ -9,7 +9,8 @@ const DRIFT = 0.012;
 const BOB_SPEED = 2.05;
 const LEAVE_MS = 0.4;
 const SNAP_MS = 0.28;
-const PULL_AWAY = 0.32;
+const FLOAT_SCALE = 1.35;
+const FLOAT_RADIUS = 0.58;
 
 const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
@@ -64,8 +65,8 @@ function labelSprite(text) {
     depthWrite: false,
   }));
   sprite.name = "ingredient-label";
-  sprite.position.y = 0.38;
-  sprite.scale.set(0.52, 0.162, 1);
+  sprite.position.y = 0.44;
+  sprite.scale.set(0.3, 0.094, 1);
   return sprite;
 }
 
@@ -134,7 +135,7 @@ function layoutFloat(asm, camera) {
   _right.set(_forward.y, -_forward.x);
   const pieces = alive(asm);
   const count = pieces.length;
-  const radius = 0.34;
+  const radius = FLOAT_RADIUS;
   const spread = Math.PI;
   pieces.forEach((piece, index) => {
     const t = count === 1 ? 0.5 : index / (count - 1);
@@ -144,7 +145,7 @@ function layoutFloat(asm, camera) {
     const along = radius * 0.42 - bow * radius;
     piece.float.set(
       _right.x * lateral + _forward.x * along,
-      0.3 + bow * 0.16,
+      0.5 + bow * 0.24,
       _right.y * lateral + _forward.y * along,
     );
   });
@@ -195,13 +196,13 @@ function startOpen(asm, camera, lang) {
     }
     piece.from.copy(fromPlate ? ORIGIN : piece.node.position);
     piece.to.copy(piece.float);
-    piece.scaleFrom = fromPlate ? 0.2 : piece.node.scale.x;
-    piece.scaleTo = 0.62;
+    piece.scaleFrom = fromPlate ? 0.28 : piece.node.scale.x;
+    piece.scaleTo = FLOAT_SCALE;
     piece.node.visible = true;
     piece.node.rotation.set(0, 0, 0);
     if (fromPlate) {
       piece.node.position.copy(ORIGIN);
-      piece.node.scale.setScalar(0.2);
+      piece.node.scale.setScalar(0.28);
     }
   }
   asm.food.visible = false;
@@ -222,7 +223,7 @@ function finishOpen(asm) {
   for (const piece of alive(asm)) {
     piece.node.visible = true;
     piece.node.position.copy(piece.float);
-    piece.node.scale.setScalar(0.62);
+    piece.node.scale.setScalar(FLOAT_SCALE);
   }
 }
 
@@ -237,7 +238,7 @@ function startClose(asm) {
     }
     piece.from.copy(piece.node.position);
     piece.to.copy(ORIGIN);
-    piece.scaleFrom = piece.node.scale.x || 0.62;
+    piece.scaleFrom = piece.node.scale.x || FLOAT_SCALE;
     piece.scaleTo = 0.06;
     piece.node.visible = true;
   }
@@ -392,7 +393,9 @@ export function beginCevicheDrag(view, event, groups) {
     startX: event.clientX,
     startY: event.clientY,
     moved: false,
+    overBin: false,
   };
+  showIngredientBin(false);
   return group;
 }
 
@@ -411,7 +414,38 @@ export function moveCevicheDrag(view, event) {
   parent?.worldToLocal(_hit);
   _hit.y += 0.08;
   drag.piece.node.position.copy(_hit);
+  drag.overBin = pointerOverBin(event);
+  showIngredientBin(drag.overBin);
   return true;
+}
+
+function ingredientBin() {
+  return document.querySelector(".ingredient-bin");
+}
+
+function showIngredientBin(armed) {
+  const bin = ingredientBin();
+  if (!bin) return;
+  bin.hidden = false;
+  bin.classList.toggle("is-armed", Boolean(armed));
+}
+
+function hideIngredientBin() {
+  const bin = ingredientBin();
+  if (!bin) return;
+  bin.hidden = true;
+  bin.classList.remove("is-armed");
+}
+
+function pointerOverBin(event) {
+  const bin = ingredientBin();
+  if (!bin || bin.hidden) return false;
+  const rect = bin.getBoundingClientRect();
+  const pad = 18;
+  return event.clientX >= rect.left - pad
+    && event.clientX <= rect.right + pad
+    && event.clientY >= rect.top - pad
+    && event.clientY <= rect.bottom + pad;
 }
 
 function discardPiece(asm, piece) {
@@ -432,8 +466,8 @@ export function releaseCevicheDrag(view, { cancel = false } = {}) {
   const piece = drag.piece;
   piece.held = false;
   const asm = drag.group.userData.assembly;
-  const pulled = drag.moved && piece.node.position.distanceTo(piece.float) > PULL_AWAY;
-  if (!cancel && pulled && asm?.phase === "open") {
+  hideIngredientBin();
+  if (!cancel && drag.moved && drag.overBin && asm?.phase === "open") {
     discardPiece(asm, piece);
     return { group: drag.group, removed: true };
   }
@@ -448,6 +482,8 @@ export function releaseCevicheDrag(view, { cancel = false } = {}) {
 export function endCevicheDrag(view, event) {
   const drag = view.ingredientDrag;
   if (!drag || drag.pointerId !== event.pointerId) return null;
+  if (event?.type === "pointercancel") return releaseCevicheDrag(view, { cancel: true });
+  drag.overBin = pointerOverBin(event);
   return releaseCevicheDrag(view);
 }
 
