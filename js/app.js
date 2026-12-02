@@ -34,8 +34,8 @@ const RETICLE_BLOCK = 0xe05a3c;
 const DISH_SCALE_PREVIEW = 1;
 /** Tamaño anclado en la mesa durante AR. */
 const DISH_SCALE_AR = 0.26;
-/** 0.5 muestra el doble de mesa. El plato no cambia de tamaño. */
-const AR_VIEW_ZOOM = 0.5;
+/** La proyección de la cámara del teléfono no se altera: si se abre el campo, el plato se ve torcido al mirar a otro lado. */
+const AR_VIEW_ZOOM = 1;
 const DISH_SCALE_SHADOW_REF = DISH_SCALE_PREVIEW;
 const VIEWER_LIGHT_STUDIO = { hemi: 0.7, key: 0.75, fill: 0.32, rim: 0.15, ambient: 0.12, bounce: 0, exposure: 0.72 };
 const VIEWER_LIGHT_AR = { hemi: 0.7, key: 0.75, fill: 0.32, rim: 0.15, ambient: 0.12, bounce: 0, exposure: 0.72 };
@@ -1800,11 +1800,70 @@ function beginGrab(view, event, group) {
   };
 }
 
+function commitDishPose(group) {
+  if (!group) return;
+  group.rotation.set(0, group.rotation.y, 0);
+  group.scale.set(1, 1, 1);
+  group.updateMatrix();
+  group.userData.worldLock = {
+    x: group.position.x,
+    y: group.position.y,
+    z: group.position.z,
+    yaw: group.rotation.y,
+  };
+}
+
+function dishRadius(view, group) {
+  const stored = group.userData.pin?.radius;
+  if (stored > 0) return stored;
+  if (group === view.placed && view.liveRadius > 0) return view.liveRadius;
+  return 0.12;
+}
+
+function blocksDish(view, group, x, z) {
+  const radius = dishRadius(view, group);
+  for (const other of placedGroups(view)) {
+    if (other === group) continue;
+    other.getWorldPosition(_pinPos);
+    const limit = dishRadius(view, other) + radius + 0.012;
+    const dx = _pinPos.x - x;
+    const dz = _pinPos.z - z;
+    if (dx * dx + dz * dz < limit * limit) return true;
+  }
+  return false;
+}
+
 function updateGrab(view, event) {
   const grab = view.grab;
   if (!grab || grab.pointerId !== event.pointerId || view.twist) return;
   if (!grab.moved && Math.hypot(event.clientX - grab.startX, event.clientY - grab.startY) < GRAB_DRAG_PX) return;
   grab.moved = true;
+  const group = grab.group;
+  _pinPos.set(0, grab.y, 0);
+  _tablePlane.setFromNormalAndCoplanarPoint(_worldUp, _pinPos);
+  setPointerRay(view, event);
+  if (!_raycaster.ray.intersectPlane(_tablePlane, _tableHit)) return;
+  let x = _tableHit.x + grab.offsetX;
+  let z = _tableHit.z + grab.offsetZ;
+  const dx = x - grab.originX;
+  const dz = z - grab.originZ;
+  const reach = Math.hypot(dx, dz);
+  if (reach > GRAB_MAX_M) {
+    const clamped = GRAB_MAX_M / reach;
+    x = grab.originX + dx * clamped;
+    z = grab.originZ + dz * clamped;
+  }
+  if (view.sim && view.tableRadius) {
+    const limit = Math.max(view.tableRadius - 0.08, 0.2);
+    const dist = Math.hypot(x, z);
+    if (dist > limit) {
+      x = (x / dist) * limit;
+      z = (z / dist) * limit;
+    }
+  }
+  if (blocksDish(view, group, x, z)) return;
+  group.position.set(x, grab.y, z);
+  commitDishPose(group);
 }
 
 function twistAngle(view) {
@@ -1815,18 +1874,30 @@ function twistAngle(view) {
   return Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
 }
 
+function wrapAngle(delta) {
+  const turn = Math.PI * 2;
+  return ((delta + Math.PI) % turn + turn) % turn - Math.PI;
+}
+
 function beginTwist(view) {
   const group = view.selectedGroup;
   if (!group || (view.pointers?.size || 0) < 2) return;
   view.grab = null;
   view.twist = {
     group,
-    startYaw: group.rotation.y,
-    startAngle: twistAngle(view),
+    lastAngle: twistAngle(view),
   };
 }
 
-function updateTwist() {}
+function updateTwist(view) {
+  const twist = view?.twist;
+  if (!twist?.group || (view.pointers?.size || 0) < 2) return;
+  const angle = twistAngle(view);
+  const group = twist.group;
+  group.rotation.set(0, group.rotation.y + wrapAngle(angle - twist.lastAngle), 0);
+  twist.lastAngle = angle;
+  commitDishPose(group);
+}
 
 function pinLiveDish(view, { silent = false } = {}) {
   if (!isLive(view)) return false;
@@ -2034,47 +2105,9 @@ function stickGroup(group) {
   group.updateMatrix();
 }
 
-function anchorPose(anchor, frame, referenceSpace) {
-  if (!anchor?.anchorSpace || !frame || !referenceSpace) return false;
-  let pose = null;
-  try {
-    pose = frame.getPose(anchor.anchorSpace, referenceSpace);
-  } catch {
-    return false;
-  }
-  if (!pose) return false;
-  _eyeWorld.fromArray(pose.transform.matrix);
-  _eyeWorld.decompose(_hitPos, _hitQuat, _hitScale);
-  _hitEuler.setFromQuaternion(_hitQuat, "YXZ");
-  return true;
-}
-
-function holdGroup(group, anchor, frame, referenceSpace) {
-  if (!group || group.userData.loose) return;
-  if (active?.grab?.group === group || active?.twist?.group === group || active?.simRotate?.group === group) return;
-  if (!anchorPose(anchor, frame, referenceSpace)) {
-    stickGroup(group);
-    return;
-  }
-  group.position.copy(_hitPos);
-  group.rotation.set(0, _hitEuler.y, 0);
-  group.scale.set(1, 1, 1);
-  group.updateMatrix();
-  group.userData.worldLock = {
-    x: _hitPos.x,
-    y: _hitPos.y,
-    z: _hitPos.z,
-    yaw: _hitEuler.y,
-  };
-}
-
-function stickDish(view, frame) {
-  const referenceSpace = view.renderer.xr.getReferenceSpace();
-  if (!referenceSpace) return;
-  for (const pin of world.pinned) holdGroup(pin.group, pin.slot?.anchor, frame, referenceSpace);
-  if (view.dishPlaced && view.placed) {
-    holdGroup(view.placed, view.anchor || view.anchorSlot?.anchor, frame, referenceSpace);
-  }
+function stickDish(view) {
+  for (const pin of world.pinned) stickGroup(pin.group);
+  if (view.dishPlaced && view.placed) stickGroup(view.placed);
 }
 
 function tryPlaceDish(view) {
@@ -2348,7 +2381,7 @@ function drawXR(view, copy, frame) {
         else showViewerAlert(view.blockedOverlap ? copy.overlapAlert : view.blockedSurface ? copy.wallHint : copy.missHint);
       }
     }
-    stickDish(view, frame);
+    stickDish(view);
     const now = performance.now();
     const asmDt = view.asmClock ? (now - view.asmClock) / 1000 : 0;
     view.asmClock = now;
@@ -2567,6 +2600,10 @@ function moveSimGesture(view, event) {
     view.orbit.userZoom = true;
     applyOrbit(view);
     return true;
+  }
+  if (spin.group) {
+    spin.group.rotation.set(0, spin.yaw - dx * 0.012, 0);
+    commitDishPose(spin.group);
   }
   return true;
 }
