@@ -37,15 +37,18 @@ const DISH_SCALE_AR = 0.26;
 const DISH_SCALE_SHADOW_REF = DISH_SCALE_PREVIEW;
 const VIEWER_LIGHT_STUDIO = { hemi: 0.7, key: 0.75, fill: 0.32, rim: 0.15, ambient: 0.12, bounce: 0, exposure: 0.72 };
 const VIEWER_LIGHT_AR = { hemi: 0.7, key: 0.75, fill: 0.32, rim: 0.15, ambient: 0.12, bounce: 0, exposure: 0.72 };
-/** Distancia extra para que la mesa no se coma el plato; una mano sí lo tapa. */
-const OCCLUSION_BIAS_M = 0.12;
+/** Holgura para que la mesa no se coma el plato; una mano más cerca sí lo tapa. */
+const OCCLUSION_BIAS_M = 0.045;
 
 const OCCLUSION_VERT_DECL = "varying float vOcclusionDepth;";
 const OCCLUSION_VERT_SET = "vOcclusionDepth = -mvPosition.z;";
 const OCCLUSION_FRAG_DECL = `
 varying float vOcclusionDepth;
 uniform sampler2D uOcclusionDepth;
+uniform sampler2DArray uOcclusionDepthArray;
 uniform float uOcclusionActive;
+uniform float uOcclusionUseArray;
+uniform float uOcclusionLayer;
 uniform float uOcclusionMetersInRed;
 uniform float uOcclusionRawToMeters;
 uniform float uOcclusionPack;
@@ -61,11 +64,13 @@ if (uOcclusionActive > 0.5) {
   );
   vec2 occUv = (uOcclusionViewToDepth * vec4(occNdc, 0.0, 1.0)).xy;
   if (occUv.x >= 0.0 && occUv.y >= 0.0 && occUv.x <= 1.0 && occUv.y <= 1.0) {
-    vec4 occPacked = texture2D(uOcclusionDepth, occUv);
+    vec4 occPacked = uOcclusionUseArray > 0.5
+      ? texture(uOcclusionDepthArray, vec3(occUv, uOcclusionLayer))
+      : texture2D(uOcclusionDepth, occUv);
     float realMeters = uOcclusionMetersInRed > 0.5
       ? occPacked.r
       : (uOcclusionPack > 0.5 ? dot(occPacked.ra, vec2(65280.0, 255.0)) : occPacked.r) * uOcclusionRawToMeters;
-    if (realMeters > 0.12 && realMeters < 4.0 && vOcclusionDepth - realMeters > uOcclusionBias) discard;
+    if (realMeters > 0.04 && realMeters < 8.0 && vOcclusionDepth > realMeters + uOcclusionBias) discard;
   }
 }
 `;
@@ -1224,6 +1229,7 @@ function createDepthQuad() {
     depthFunc: THREE.AlwaysDepth,
     colorWrite: false,
     toneMapped: false,
+    side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
@@ -1248,7 +1254,10 @@ function occlusionUniforms(view) {
   const tex = view.depthQuad?.userData.depthTexture2D;
   view.occlusionShared = {
     uOcclusionDepth: { value: tex },
+    uOcclusionDepthArray: { value: view.depthQuad?.userData.depthTextureArray },
     uOcclusionActive: { value: 0 },
+    uOcclusionUseArray: { value: 0 },
+    uOcclusionLayer: { value: 0 },
     uOcclusionMetersInRed: { value: 1 },
     uOcclusionRawToMeters: { value: 1 },
     uOcclusionPack: { value: 0 },
@@ -1299,7 +1308,7 @@ function patchOcclusionMaterial(material) {
     }
   };
   material.customProgramCacheKey = () =>
-    `${previousKey ? previousKey() : ""}|mesa-occlusion-v3`;
+    `${previousKey ? previousKey() : ""}|mesa-occlusion-v4`;
   material.needsUpdate = true;
 }
 
@@ -1318,9 +1327,17 @@ function keepDishDepth(root) {
   });
 }
 
+function applyDishOcclusion(root) {
+  root?.traverse((node) => {
+    const list = Array.isArray(node.material) ? node.material : node.material ? [node.material] : [];
+    for (const mat of list) patchOcclusionMaterial(mat);
+  });
+}
+
 function setDishScale(view, scale) {
   if (!view.model || !view.shadow) return;
-  keepDishDepth(view.model);
+  if (view.session) applyDishOcclusion(view.placed);
+  else keepDishDepth(view.model);
   view.model.scale.setScalar(scale);
   const shadowScale = scale / DISH_SCALE_SHADOW_REF;
   const plateBoost = view.model.getObjectByName("plate") ? 1.7 : 1;
@@ -2172,6 +2189,7 @@ function uploadCpuDepth(view, depthInfo) {
   view.depthQuad.userData.externalDepth = null;
   const occ = occlusionUniforms(view);
   occ.uOcclusionDepth.value = texture;
+  occ.uOcclusionUseArray.value = 0;
   occ.uOcclusionMetersInRed.value = 1;
   occ.uOcclusionRawToMeters.value = 1;
   occ.uOcclusionPack.value = 0;
@@ -2247,15 +2265,15 @@ function prepareOcclusion(view, frame) {
     if (mapping) uniform.fromArray(mapping);
     else uniform.identity();
     const occ = occlusionUniforms(view);
+    const isArray = gpu.textureType === "texture-array";
+    occ.uOcclusionUseArray.value = isArray ? 1 : 0;
+    occ.uOcclusionLayer.value = view.occlusionLayer || 0;
     occ.uOcclusionMetersInRed.value = 0;
     occ.uOcclusionRawToMeters.value = gpu.rawValueToMeters > 0 ? gpu.rawValueToMeters : 1;
     occ.uOcclusionPack.value = view.session?.depthDataFormat === "luminance-alpha" || view.session?.depthDataFormat === "unsigned-short" ? 1 : 0;
     if (mapping) occ.uOcclusionViewToDepth.value.fromArray(mapping);
     else occ.uOcclusionViewToDepth.value.identity();
-    if (gpu.textureType !== "texture-array") {
-      occ.uOcclusionDepth.value = view.depthQuad.userData.depthTexture2D;
-      setOcclusionActive(view, true);
-    }
+    setOcclusionActive(view, true);
     view.depthQuad.visible = false;
     return;
   }
@@ -2285,8 +2303,10 @@ function drawXR(view, copy, frame) {
     } catch (error) {
       if (view.occluder) view.occluder.visible = false;
       if (view.depthQuad) view.depthQuad.visible = false;
+      setOcclusionActive(view, false);
       console.warn("Oclusión", error);
     }
+    for (const group of placedGroups(view)) applyDishOcclusion(group);
   } catch (error) {
     console.warn("Frame AR", error);
   }
@@ -2722,7 +2742,11 @@ function beginScan() {
   try {
     const sessionInit = {
       requiredFeatures: ["hit-test"],
-      optionalFeatures: ["dom-overlay", "anchors"],
+      optionalFeatures: ["dom-overlay", "anchors", "depth-sensing"],
+      depthSensing: {
+        usagePreference: ["gpu-optimized", "cpu-optimized"],
+        dataFormatPreference: ["luminance-alpha", "float32"],
+      },
       domOverlay: overlay ? { root: overlay } : undefined,
     };
     pending = navigator.xr.requestSession("immersive-ar", sessionInit).catch((error) => {
@@ -2748,6 +2772,8 @@ function beginScan() {
     }
     view.session = session;
     view.starting = false;
+    view.depthBinding = undefined;
+    view.gpuDepth = null;
     guardDepthBinding();
     useLayerDepthBuffer();
     hideDepthFromRenderer(session);
@@ -2898,7 +2924,7 @@ function setupThree(canvas) {
   };
 
   const depthTexture2D = depthQuad.userData.depthTexture2D;
-  function bindOcclusionTextures(activeRenderer) {
+  function bindOcclusionTextures(activeRenderer, _scene, camera) {
     const gl = activeRenderer.getContext();
     const vp = gl.getParameter(gl.VIEWPORT);
     const uniforms = depthQuad.material.uniforms;
@@ -2909,7 +2935,7 @@ function setupThree(canvas) {
       Math.max(vp[2], 1),
       Math.max(vp[3], 1)
     );
-    const proj = view.occlusionProj;
+    const proj = camera?.projectionMatrix?.elements || view.occlusionProj;
     if (proj) uniforms.uProjZ.value.set(proj[10], proj[14], proj[11], proj[15]);
     const info = view.gpuDepth;
     if (!info?.texture) return;
