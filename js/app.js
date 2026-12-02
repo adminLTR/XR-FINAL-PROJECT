@@ -893,6 +893,7 @@ function showMenuLayer() {
   const viewer = viewerEl();
   const hud = app.querySelector(".xr-hud");
   const card = app.querySelector(".viewer-card");
+  retireUnpinnedLive(active);
   resetMenuSheetMotion();
   viewer?.classList.remove("is-placing", "is-detail", "is-world");
   if (card) card.hidden = true;
@@ -1067,7 +1068,7 @@ function beginQueuePlacement() {
   prefetchQueueModels();
   showPlacingLayer();
   view.queueItem = next;
-  if (view.liveDishId === next.id && view.model && view.placed && !view.placed.userData.pin) {
+  if (view.liveDishId === next.id && view.model && view.placed && !view.placed.userData.pin && !view.dishPlaced) {
     view.suspendPlace = false;
     view.liveReady = true;
     setViewerHint(queueScanHint(next.menu, next.id));
@@ -1969,6 +1970,15 @@ function removeSelectedDish() {
   else showMenuLayer();
 }
 
+function dropDishGroup(group) {
+  if (!group) return;
+  group.visible = false;
+  group.traverse((node) => {
+    node.visible = false;
+  });
+  group.removeFromParent();
+}
+
 function retireUnpinnedLive(view) {
   if (!view) return;
   view.liveToken = (view.liveToken || 0) + 1;
@@ -1982,16 +1992,23 @@ function retireUnpinnedLive(view) {
   view.anchor?.delete?.();
   view.anchor = null;
   view.anchorSlot = null;
-  if (group?.userData.pin) {
-    view.placed = null;
-    view.model = null;
-    view.shadow = null;
-    return;
-  }
-  if (group) view.scene.remove(group);
+  if (!group?.userData.pin) dropDishGroup(group);
   view.placed = null;
   view.model = null;
   view.shadow = null;
+  const keep = new Set(world.pinned.map((pin) => pin.group));
+  if (view.scene) {
+    for (const child of [...view.scene.children]) {
+      if (!child.userData?.dishId || child.userData.pin || keep.has(child)) continue;
+      dropDishGroup(child);
+    }
+  }
+  view.selectRing?.removeFromParent();
+  if (view.selectedGroup && !view.selectedGroup.userData.pin && !keep.has(view.selectedGroup)) {
+    view.selectedGroup = null;
+  }
+  const pinBtn = app.querySelector(".viewer-pin");
+  if (pinBtn) pinBtn.hidden = true;
 }
 
 function skipFailedDish(view, menu) {
@@ -3277,6 +3294,7 @@ function onClick(event) {
       applyPickState(menu);
       return;
     }
+    retireUnpinnedLive(active);
     setPlaceQueue([makeQueueItem(menu, id)]);
     startPlacement();
     return;
@@ -3307,6 +3325,7 @@ function onClick(event) {
     pickMode = false;
     pickedIds = [];
     applyPickState(menu);
+    retireUnpinnedLive(active);
     startPlacement();
     return;
   }
