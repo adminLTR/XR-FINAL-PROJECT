@@ -1318,20 +1318,23 @@ button { cursor: pointer; }
 }
 
 .viewer.is-detail .viewer-actions {
-  bottom: auto;
-  top: calc(118px + env(safe-area-inset-top));
-  right: 14px;
+  top: 50%;
+  right: 10px;
   left: auto;
+  bottom: auto;
+  transform: translateY(-50%);
 }
 
 .viewer-alert[hidden] { display: none; }
 
 .viewer-actions {
   position: absolute;
+  top: 50%;
+  right: 10px;
   left: auto;
-  right: 14px;
-  bottom: calc(16px + env(safe-area-inset-bottom));
+  bottom: auto;
   width: max-content;
+  transform: translateY(-50%);
   display: flex;
   justify-content: flex-end;
   pointer-events: auto;
@@ -1387,9 +1390,7 @@ button { cursor: pointer; }
 }
 
 .viewer-close {
-  background: rgba(16, 12, 10, 0.72);
-  color: #f6efe4;
-  backdrop-filter: blur(8px);
+  display: none !important;
 }
 
 .viewer-scan {

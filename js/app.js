@@ -662,8 +662,8 @@ function shellMarkup(menu) {
       </button>
       <p class="viewer-hint">${esc(copy.scanReady)}</p>
       <p class="viewer-alert" hidden></p>
-      <div class="viewer-actions">
-        <button class="viewer-pin" type="button" data-action="pin-dish" hidden>${esc(copy.pin)}</button>
+      <div class="viewer-actions" style="position:absolute;top:50%;right:10px;left:auto;bottom:auto;width:max-content;transform:translateY(-50%);display:flex;z-index:6;">
+        <button class="viewer-pin" type="button" data-action="pin-dish" hidden style="width:max-content;min-height:30px;height:30px;padding:0 10px;font-size:12px;line-height:1;">${esc(copy.pin)}</button>
       </div>
       <div class="ingredient-bin" hidden aria-hidden="true">
         <svg viewBox="0 0 16 16" width="32" height="32" aria-hidden="true"><path d="M6 2.5 H10 M3.5 4.5 H12.5 M5 4.5 V13 Q5 14 6 14 H10 Q11 14 11 13 V4.5 M7 6.5 V12 M9 6.5 V12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>
