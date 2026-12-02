@@ -10,7 +10,7 @@ const BOB_SPEED = 2.05;
 const LEAVE_MS = 0.4;
 const SNAP_MS = 0.28;
 const FLOAT_SCALE = 1.35;
-const FLOAT_RADIUS = 0.58;
+const FLOAT_RADIUS = 0.44;
 
 const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
@@ -47,16 +47,16 @@ export function omitNote(ids, lang) {
 function labelSprite(text) {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
-  canvas.height = 160;
+  canvas.height = 96;
   const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, 512, 160);
+  ctx.clearRect(0, 0, 512, 96);
   ctx.fillStyle = "rgba(22, 16, 12, 0.82)";
-  ctx.fillRect(24, 36, 464, 88);
+  ctx.fillRect(16, 8, 480, 80);
   ctx.fillStyle = "#f6efe4";
   ctx.font = "600 64px Arial, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, 256, 80);
+  ctx.fillText(text, 256, 48);
   const map = new THREE.CanvasTexture(canvas);
   if (THREE.SRGBColorSpace) map.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -65,8 +65,8 @@ function labelSprite(text) {
     depthWrite: false,
   }));
   sprite.name = "ingredient-label";
-  sprite.position.y = 0.44;
-  sprite.scale.set(0.3, 0.094, 1);
+  sprite.position.y = 0.16;
+  sprite.scale.set(0.3, 0.056, 1);
   return sprite;
 }
 
@@ -145,7 +145,7 @@ function layoutFloat(asm, camera) {
     const along = radius * 0.42 - bow * radius;
     piece.float.set(
       _right.x * lateral + _forward.x * along,
-      0.5 + bow * 0.24,
+      0.34 + bow * 0.1,
       _right.y * lateral + _forward.y * along,
     );
   });

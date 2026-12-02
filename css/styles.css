@@ -1317,7 +1317,10 @@ button { cursor: pointer; }
   pointer-events: none;
 }
 
-.viewer.is-detail .viewer-actions { display: none; }
+.viewer.is-detail .viewer-actions {
+  bottom: auto;
+  top: calc(118px + env(safe-area-inset-top));
+}
 
 .viewer-alert[hidden] { display: none; }
 
@@ -1356,8 +1359,8 @@ button { cursor: pointer; }
 
 .ingredient-bin {
   position: absolute;
-  top: 46%;
-  right: 16px;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
   z-index: 7;
   display: grid;
   place-items: center;
@@ -1367,7 +1370,7 @@ button { cursor: pointer; }
   background: rgba(88, 28, 18, 0.92);
   color: #fff8ee;
   pointer-events: none;
-  transform: translateY(-50%) scale(1);
+  transform: translateX(-50%) scale(1);
   transition: transform 0.16s ease;
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
 }
@@ -1375,7 +1378,7 @@ button { cursor: pointer; }
 .ingredient-bin[hidden] { display: none !important; }
 
 .ingredient-bin.is-armed {
-  transform: translateY(-50%) scale(1.32);
+  transform: translateX(-50%) scale(1.32);
   background: rgba(168, 48, 28, 0.96);
 }
 

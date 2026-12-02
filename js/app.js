@@ -1781,18 +1781,7 @@ function updateGrab(view, event) {
   const grab = view.grab;
   if (!grab || grab.pointerId !== event.pointerId || view.twist) return;
   if (!grab.moved && Math.hypot(event.clientX - grab.startX, event.clientY - grab.startY) < GRAB_DRAG_PX) return;
-  if (!hitTablePoint(view, event, grab.group, _tableHit)) return;
-  _tableHit.x += grab.offsetX;
-  _tableHit.z += grab.offsetZ;
-  _tableHit.y = grab.y;
-  if (view.sim && Math.hypot(_tableHit.x, _tableHit.z) > (view.tableRadius || 1) - 0.04) return;
-  if (Math.hypot(_tableHit.x - grab.originX, _tableHit.z - grab.originZ) > GRAB_MAX_M) return;
-  const radius = grab.group.userData.pin?.radius || liveRadiusOf(view);
-  if (overlapsPins(_tableHit, radius, grab.group)) return;
   grab.moved = true;
-  grab.group.position.set(_tableHit.x, grab.y, _tableHit.z);
-  grab.group.updateMatrix();
-  markLoose(grab.group);
 }
 
 function twistAngle(view) {
@@ -1814,13 +1803,7 @@ function beginTwist(view) {
   };
 }
 
-function updateTwist(view) {
-  const twist = view.twist;
-  if (!twist?.group || (view.pointers?.size || 0) < 2) return;
-  twist.group.rotation.set(0, twist.startYaw - (twistAngle(view) - twist.startAngle), 0);
-  twist.group.updateMatrix();
-  markLoose(twist.group);
-}
+function updateTwist() {}
 
 function pinLiveDish(view, { silent = false } = {}) {
   if (!isLive(view)) return false;
@@ -2538,11 +2521,6 @@ function moveSimGesture(view, event) {
     view.orbit.userZoom = true;
     applyOrbit(view);
     return true;
-  }
-  if (spin.group) {
-    spin.group.rotation.set(0, spin.yaw - dx * 0.012, 0);
-    spin.group.updateMatrix();
-    if (Math.abs(dx) + Math.abs(dy) > 2) markLoose(spin.group);
   }
   return true;
 }
