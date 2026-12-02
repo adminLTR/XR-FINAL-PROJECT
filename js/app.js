@@ -34,6 +34,8 @@ const RETICLE_BLOCK = 0xe05a3c;
 const DISH_SCALE_PREVIEW = 1;
 /** Tamaño anclado en la mesa durante AR. */
 const DISH_SCALE_AR = 0.26;
+/** 0.5 muestra el doble de mesa. El plato no cambia de tamaño. */
+const AR_VIEW_ZOOM = 0.5;
 const DISH_SCALE_SHADOW_REF = DISH_SCALE_PREVIEW;
 const VIEWER_LIGHT_STUDIO = { hemi: 0.7, key: 0.75, fill: 0.32, rim: 0.15, ambient: 0.12, bounce: 0, exposure: 0.72 };
 const VIEWER_LIGHT_AR = { hemi: 0.7, key: 0.75, fill: 0.32, rim: 0.15, ambient: 0.12, bounce: 0, exposure: 0.72 };
@@ -55,6 +57,7 @@ uniform float uOcclusionPack;
 uniform mat4 uOcclusionViewToDepth;
 uniform vec4 uOcclusionViewport;
 uniform float uOcclusionBias;
+uniform float uOcclusionZoom;
 `;
 const OCCLUSION_FRAG_BODY = `
 if (uOcclusionActive > 0.5) {
@@ -62,6 +65,8 @@ if (uOcclusionActive > 0.5) {
     (gl_FragCoord.x - uOcclusionViewport.x) / max(uOcclusionViewport.z, 1.0),
     1.0 - (gl_FragCoord.y - uOcclusionViewport.y) / max(uOcclusionViewport.w, 1.0)
   );
+  float occZoom = max(uOcclusionZoom, 0.001);
+  occNdc = (occNdc - 0.5) / occZoom + 0.5;
   vec2 occUv = (uOcclusionViewToDepth * vec4(occNdc, 0.0, 1.0)).xy;
   if (occUv.x >= 0.0 && occUv.y >= 0.0 && occUv.x <= 1.0 && occUv.y <= 1.0) {
     vec4 occPacked = uOcclusionUseArray > 0.5
@@ -1283,6 +1288,7 @@ function occlusionUniforms(view) {
     uOcclusionViewToDepth: { value: new THREE.Matrix4() },
     uOcclusionViewport: { value: new THREE.Vector4(0, 0, 1, 1) },
     uOcclusionBias: { value: OCCLUSION_BIAS_M },
+    uOcclusionZoom: { value: 1 },
   };
   return view.occlusionShared;
 }
@@ -1327,7 +1333,7 @@ function patchOcclusionMaterial(material) {
     }
   };
   material.customProgramCacheKey = () =>
-    `${previousKey ? previousKey() : ""}|mesa-occlusion-v4`;
+    `${previousKey ? previousKey() : ""}|mesa-occlusion-v5`;
   material.needsUpdate = true;
 }
 
@@ -2328,6 +2334,25 @@ function prepareOcclusion(view, frame) {
   view.depthQuad.visible = false;
 }
 
+function zoomArView(view) {
+  const zoom = AR_VIEW_ZOOM;
+  const cameras = view.renderer.xr.getCamera().cameras || [];
+  for (const camera of cameras) {
+    const elements = camera.projectionMatrix.elements;
+    const stamp = camera.userData.mesaZoom;
+    if (
+      stamp &&
+      Math.abs(elements[0] - stamp.x * zoom) < 1e-5 &&
+      Math.abs(elements[5] - stamp.y * zoom) < 1e-5
+    ) continue;
+    camera.userData.mesaZoom = { x: elements[0], y: elements[5] };
+    elements[0] *= zoom;
+    elements[5] *= zoom;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  }
+  occlusionUniforms(view).uOcclusionZoom.value = cameras.length ? zoom : 1;
+}
+
 function drawXR(view, copy, frame) {
   if (!frame || active !== view) return;
   try {
@@ -2357,6 +2382,7 @@ function drawXR(view, copy, frame) {
   } catch (error) {
     console.warn("Frame AR", error);
   }
+  zoomArView(view);
   view.renderer.render(view.scene, view.camera);
 }
 
