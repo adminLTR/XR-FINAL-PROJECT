@@ -1122,13 +1122,53 @@ button { cursor: pointer; }
 }
 
 .viewer.is-live .xr-menu {
-  top: min(32vh, 260px);
+  top: 0;
   padding-top: 0;
-  background: linear-gradient(180deg, rgba(26, 20, 16, 0), var(--desk) 36px);
+  background:
+    radial-gradient(ellipse at 18% -10%, rgba(196, 132, 62, 0.22), transparent 46%),
+    radial-gradient(ellipse at 90% 110%, rgba(92, 36, 18, 0.45), transparent 42%),
+    var(--desk);
+  transition: transform 0.32s cubic-bezier(0.22, 0.8, 0.28, 1);
+}
+
+.viewer.is-live .xr-menu.is-dragging {
+  transition: none;
 }
 
 .viewer.is-live .xr-menu .screen {
   padding-top: 8px;
+}
+
+.menu-grab {
+  display: none;
+}
+
+.viewer.is-live .menu-grab {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  height: calc(22px + env(safe-area-inset-top));
+  padding-bottom: 8px;
+  touch-action: none;
+  background: linear-gradient(180deg, var(--desk) 62%, rgba(26, 20, 16, 0));
+}
+
+.viewer.is-live .menu-grab::before {
+  content: "";
+  width: 46px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(243, 234, 215, 0.78);
+}
+
+.menu-dismiss {
+  margin: 0 8px 12px;
+  text-align: center;
+  color: #e6d8c6;
+  font-size: 0.84rem;
 }
 
 .viewer.is-placing .xr-menu,

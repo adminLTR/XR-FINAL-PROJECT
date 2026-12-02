@@ -535,6 +535,7 @@ function carta(menu) {
 
   return `
     <div class="screen">
+      ${live ? `<p class="menu-dismiss">${esc(copy.dismissMenu)}</p>` : ""}
       <article class="sheet sheet-pad menu-card${picking ? " is-picking" : ""}" data-accent="${menu}">
         <header class="mast menu-mast">
           <p class="resto">${esc(copy.restaurant)}</p>
@@ -552,8 +553,6 @@ function carta(menu) {
         </div>` : ""}
         <div class="menu-actions"${picking ? " hidden" : ""}>
           <button class="ar-btn" type="button" data-action="start-ar"${arHidden ? " hidden" : ""}>${esc(copy.scan)}</button>
-          ${live ? `<button class="ar-btn" type="button" data-action="show-world">${esc(copy.resumeAR)}</button>` : ""}
-          ${live ? `<button class="order-btn" type="button" data-action="close-ar">${esc(copy.closeAR)}</button>` : ""}
           <button class="order-btn" type="button" data-action="view-order" data-menu="${esc(menu)}">
             <span>${esc(copy.viewOrder)}</span>
             ${cartItemCount(menu) ? `<span class="order-badge" aria-hidden="true">${cartItemCount(menu)}</span>` : ""}
@@ -745,6 +744,7 @@ function showDishInfo(menu, dishId) {
   const menuSlot = app.querySelector(".xr-menu");
   if (!found || !menuSlot) return;
   menuSlot.innerHTML = dishInfoView(menu, textSection(menu, found.section), textDish(menu, found.dish));
+  mountMenuGrab(menuSlot);
   menuSlot.scrollTop = 0;
 }
 
@@ -868,10 +868,20 @@ function syncPlaceActions() {
   if (closeBtn && copy) closeBtn.textContent = copy.closeAR;
 }
 
+function resetMenuSheetMotion() {
+  const sheet = app.querySelector(".xr-menu");
+  if (!sheet) return;
+  sheet.classList.add("is-dragging");
+  sheet.style.transform = "";
+  void sheet.offsetWidth;
+  sheet.classList.remove("is-dragging");
+}
+
 function showMenuLayer() {
   const viewer = viewerEl();
   const hud = app.querySelector(".xr-hud");
   const card = app.querySelector(".viewer-card");
+  resetMenuSheetMotion();
   viewer?.classList.remove("is-placing", "is-detail", "is-world");
   if (card) card.hidden = true;
   active?.selectRing?.removeFromParent();
@@ -908,6 +918,7 @@ function showWorldLayer() {
   const viewer = viewerEl();
   const hud = app.querySelector(".xr-hud");
   const card = app.querySelector(".viewer-card");
+  resetMenuSheetMotion();
   viewer?.classList.add("is-live", "is-world");
   viewer?.classList.remove("is-placing", "is-detail");
   if (hud) hud.hidden = false;
@@ -947,6 +958,7 @@ function paintShell(menu, state) {
   if (state?.pedido) {
     showMenuLayer();
     menuSlot.innerHTML = pedidoView(menu);
+    mountMenuGrab(menuSlot);
     menuSlot.scrollTop = 0;
     return;
   }
@@ -954,11 +966,13 @@ function paintShell(menu, state) {
   if (state?.missing) {
     showMenuLayer();
     menuSlot.innerHTML = missing(menu);
+    mountMenuGrab(menuSlot);
     menuSlot.scrollTop = 0;
     return;
   }
 
   menuSlot.innerHTML = carta(menu);
+  mountMenuGrab(menuSlot);
   if (!placing) {
     showMenuLayer();
     menuSlot.scrollTop = 0;
@@ -2995,8 +3009,106 @@ async function copySlug(button) {
 
 let holdX = 0;
 let holdY = 0;
+let menuDrag = null;
+let swallowClick = false;
+
+function mountMenuGrab(menuSlot) {
+  if (!menuSlot || menuSlot.querySelector(".menu-grab")) return;
+  const grab = document.createElement("div");
+  grab.className = "menu-grab";
+  grab.setAttribute("aria-hidden", "true");
+  menuSlot.prepend(grab);
+}
+
+function menuSheet() {
+  const viewer = viewerEl();
+  const sheet = app.querySelector(".xr-menu");
+  if (!viewer || !sheet || !isLive(active)) return null;
+  if (viewer.classList.contains("is-placing") || viewer.classList.contains("is-world") || viewer.classList.contains("is-detail")) return null;
+  return sheet;
+}
+
+function beginMenuDrag(event) {
+  if (event.button !== 0 || menuDrag?.active) return;
+  const sheet = menuSheet();
+  if (!sheet || !event.target.closest(".xr-menu")) return;
+  menuDrag = {
+    pointerId: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    lastY: event.clientY,
+    lastT: performance.now(),
+    vy: 0,
+    onHandle: Boolean(event.target.closest(".menu-grab")),
+    active: false,
+  };
+}
+
+function trackMenuDrag(event) {
+  const drag = menuDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return false;
+  const sheet = app.querySelector(".xr-menu");
+  if (!sheet) return false;
+  const dy = event.clientY - drag.y;
+  const dx = event.clientX - drag.x;
+  const now = performance.now();
+  drag.vy = (event.clientY - drag.lastY) / Math.max(1, now - drag.lastT);
+  drag.lastY = event.clientY;
+  drag.lastT = now;
+
+  if (!drag.active) {
+    if (Math.hypot(dx, dy) < 12) return false;
+    const downward = dy > 10 && Math.abs(dy) > Math.abs(dx);
+    const atTop = sheet.scrollTop <= 1;
+    if (!downward || !(drag.onHandle || atTop)) {
+      menuDrag = null;
+      return false;
+    }
+    drag.active = true;
+    sheet.classList.add("is-dragging");
+    try { sheet.setPointerCapture(event.pointerId); } catch { /* el gesto sigue por los eventos del documento */ }
+  }
+
+  sheet.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  if (event.cancelable) event.preventDefault();
+  return true;
+}
+
+function endMenuDrag(event) {
+  const drag = menuDrag;
+  if (!drag || (event && drag.pointerId !== event.pointerId)) return;
+  menuDrag = null;
+  const sheet = app.querySelector(".xr-menu");
+  if (!sheet || !drag.active) return;
+  sheet.classList.remove("is-dragging");
+  const dy = (event?.clientY ?? drag.lastY) - drag.y;
+  const dismiss = dy > 88 || (dy > 36 && drag.vy > 0.55);
+  swallowClick = true;
+  window.setTimeout(() => { swallowClick = false; }, 0);
+  if (dismiss && menuSheet()) {
+    sheet.style.transform = "translateY(100%)";
+    let closed = false;
+    const finish = () => {
+      if (closed) return;
+      closed = true;
+      sheet.removeEventListener("transitionend", onEnd);
+      sheet.style.transform = "";
+      if (menuSheet()) showWorldLayer();
+    };
+    const onEnd = (ev) => {
+      if (ev.target !== sheet || ev.propertyName !== "transform") return;
+      window.clearTimeout(timer);
+      finish();
+    };
+    const timer = window.setTimeout(finish, 340);
+    sheet.addEventListener("transitionend", onEnd);
+    return;
+  }
+  sheet.style.transform = "";
+}
 
 function onPointerDown(event) {
+  beginMenuDrag(event);
   const dish = event.target.closest("[data-pick-dish]");
   if (!dish || pickMode) return;
   holdFired = false;
@@ -3015,6 +3127,11 @@ function onPointerDown(event) {
 }
 
 function onPointerMove(event) {
+  if (trackMenuDrag(event)) {
+    window.clearTimeout(holdTimer);
+    holdTimer = 0;
+    return;
+  }
   if (!holdTimer) return;
   if (Math.hypot(event.clientX - holdX, event.clientY - holdY) > 12) {
     window.clearTimeout(holdTimer);
@@ -3022,12 +3139,18 @@ function onPointerMove(event) {
   }
 }
 
-function onPointerEnd() {
+function onPointerEnd(event) {
+  endMenuDrag(event);
   window.clearTimeout(holdTimer);
   holdTimer = 0;
 }
 
 function onClick(event) {
+  if (swallowClick) {
+    swallowClick = false;
+    event.preventDefault();
+    return;
+  }
   if (holdFired) {
     holdFired = false;
     if (event.target.closest("[data-pick-dish]")) {
@@ -3158,6 +3281,7 @@ function onClick(event) {
     if (menuSlot && app.querySelector(".viewer")) {
       showMenuLayer();
       menuSlot.innerHTML = pedidoPlacedView(menu);
+      mountMenuGrab(menuSlot);
       menuSlot.scrollTop = 0;
       return;
     }
@@ -3169,7 +3293,11 @@ function onClick(event) {
 
 app.addEventListener("click", onClick);
 app.addEventListener("pointerdown", onPointerDown);
-app.addEventListener("pointermove", onPointerMove);
+app.addEventListener("pointermove", onPointerMove, { passive: false });
+app.addEventListener("touchmove", (event) => {
+  if (!menuDrag?.active || !event.cancelable) return;
+  event.preventDefault();
+}, { passive: false });
 app.addEventListener("pointerup", onPointerEnd);
 app.addEventListener("pointercancel", onPointerEnd);
 app.addEventListener("contextmenu", (event) => {
